@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Trade Beta — Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    body { background: #0f1117; color: #e2e8f0; font-family: 'Inter', system-ui, sans-serif; }
+    ::-webkit-scrollbar { width: 6px; } ::-webkit-scrollbar-track { background: #1a1d2e; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+    .card { background: #1a1d2e; border: 1px solid #2d3748; border-radius: 12px; }
+    .fade-in { animation: fadeIn 0.3s ease; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+    .pulse-dot { animation: pulse 2s infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef, useCallback } = React;
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+const fmt = {
+  currency: (v) => v == null ? '—' : `$${Number(v).toLocaleString('en-US', {minimumFractionDigits:2,maximumFractionDigits:2})}`,
+  pct:      (v) => v == null ? '—' : `${v >= 0 ? '+' : ''}${Number(v).toFixed(2)}%`,
+  conf:     (v) => v == null ? '—' : `${Number(v).toFixed(1)}%`,
+  ts:       (s) => { if (!s) return '—'; const d = new Date(s); return d.toLocaleTimeString('en-US', {hour:'2-digit',minute:'2-digit',second:'2-digit'}); },
+  date:     (s) => { if (!s) return '—'; const d = new Date(s); return d.toLocaleDateString('en-US', {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}); },
+};
+
+const dirColor = (d) => ({BUY:'text-emerald-400',SELL:'text-red-400',HOLD:'text-slate-400',CLOSE:'text-orange-400'}[d] || 'text-slate-400');
+const dirBg    = (d) => ({BUY:'bg-emerald-500/15 text-emerald-400',SELL:'bg-red-500/15 text-red-400',HOLD:'bg-slate-700 text-slate-400',CLOSE:'bg-orange-500/15 text-orange-400'}[d] || 'bg-slate-700 text-slate-400');
+const pnlColor = (v) => v == null ? 'text-slate-400' : v >= 0 ? 'text-emerald-400' : 'text-red-400';
+const sentColor = (s) => ({positive:'text-emerald-400',negative:'text-red-400',neutral:'text-slate-400'}[s] || 'text-slate-400');
+const sigColor  = (s) => ({BUY:'text-emerald-400',SELL:'text-red-400',NEUTRAL:'text-slate-500',MIXED:'text-yellow-400'}[s] || 'text-slate-400');
+
+// ─── Components ───────────────────────────────────────────────────────────────
+
+function Badge({ label, cls }) {
+  return <span className={`px-2 py-0.5 rounded text-xs font-semibold ${cls}`}>{label}</span>;
+}
+
+function StatCard({ label, value, sub, color = 'text-white' }) {
+  return (
+    <div className="card p-4">
+      <div className="text-xs text-slate-500 uppercase tracking-wide mb-1">{label}</div>
+      <div className={`text-2xl font-bold ${color}`}>{value}</div>
+      {sub && <div className="text-xs text-slate-500 mt-1">{sub}</div>}
+    </div>
+  );
+}
+
+function PortfolioPanel({ data }) {
+  if (!data || !data.portfolio_value) {
+    return (
+      <div className="card p-6 text-center text-slate-500 text-sm">
+        Portfolio data unavailable
+      </div>
+    );
+  }
+  const { portfolio_value, cash, daily_pnl, daily_pnl_pct, positions } = data;
+  const posCount = positions ? Object.keys(positions).length : 0;
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <StatCard label="Portfolio Value" value={fmt.currency(portfolio_value)} />
+        <StatCard label="Cash Available"  value={fmt.currency(cash)} />
+        <StatCard label="Daily P&L" value={fmt.currency(daily_pnl)}
+          sub={fmt.pct(daily_pnl_pct)}
+          color={pnlColor(daily_pnl)} />
+        <StatCard label="Open Positions" value={posCount} sub="of 2 max" />
+      </div>
+
+      {posCount > 0 && (
+        <div className="card overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-700 text-sm font-semibold text-slate-300">
+            Open Positions
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-xs text-slate-500 border-b border-slate-700">
+                  <th className="px-4 py-2 text-left">Symbol</th>
+                  <th className="px-4 py-2 text-right">Qty</th>
+                  <th className="px-4 py-2 text-right">Entry</th>
+                  <th className="px-4 py-2 text-right">Current</th>
+                  <th className="px-4 py-2 text-right">Market Value</th>
+                  <th className="px-4 py-2 text-right">Unrealized P&L</th>
+                </tr>
+              </thead>
+              <tbody>
+                {Object.values(positions).map(p => (
+                  <tr key={p.symbol} className="border-b border-slate-800 hover:bg-slate-800/40">
+                    <td className="px-4 py-2 font-semibold">{p.symbol}</td>
+                    <td className="px-4 py-2 text-right">{p.qty}</td>
+                    <td className="px-4 py-2 text-right">{fmt.currency(p.avg_entry_price)}</td>
+                    <td className="px-4 py-2 text-right">{fmt.currency(p.current_price)}</td>
+                    <td className="px-4 py-2 text-right">{fmt.currency(p.market_value)}</td>
+                    <td className={`px-4 py-2 text-right font-semibold ${pnlColor(p.unrealized_pl)}`}>
+                      {fmt.currency(p.unrealized_pl)} <span className="text-xs font-normal">({(p.unrealized_plpc*100).toFixed(2)}%)</span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StatsRow({ stats }) {
+  if (!stats) return null;
+  const { total_trades, wins, losses, win_rate, total_pnl } = stats;
+  return (
+    <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+      <StatCard label="Total Trades"  value={total_trades} />
+      <StatCard label="Wins"          value={wins}  color="text-emerald-400" />
+      <StatCard label="Losses"        value={losses} color="text-red-400" />
+      <StatCard label="Win Rate"      value={`${win_rate}%`} color={win_rate >= 50 ? 'text-emerald-400' : 'text-red-400'} />
+      <StatCard label="Total P&L"     value={fmt.currency(total_pnl)} color={pnlColor(total_pnl)} />
+    </div>
+  );
+}
+
+function DecisionsPanel({ decisions }) {
+  if (!decisions?.length) {
+    return <div className="text-slate-500 text-sm text-center py-8">No decisions recorded yet</div>;
+  }
+  return (
+    <div className="space-y-2 max-h-[520px] overflow-y-auto pr-1">
+      {decisions.map(d => (
+        <div key={d.id} className="card p-3 fade-in">
+          <div className="flex items-center justify-between mb-1">
+            <div className="flex items-center gap-2">
+              <Badge label={d.direction} cls={dirBg(d.direction)} />
+              <span className="font-semibold text-sm">{d.symbol}</span>
+              <span className="text-xs text-slate-500">{fmt.conf(d.confidence)} conf</span>
+              {d.used_claude && <span className="text-xs text-purple-400">✦ claude</span>}
+              {d.executed && <span className="text-xs text-emerald-500">executed</span>}
+            </div>
+            <span className="text-xs text-slate-600">{fmt.ts(d.timestamp)}</span>
+          </div>
+          <p className="text-xs text-slate-400 leading-relaxed">{d.rationale}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function TradesPanel({ trades }) {
+  if (!trades?.length) {
+    return <div className="text-slate-500 text-sm text-center py-8">No trades recorded yet</div>;
+  }
+  return (
+    <div className="overflow-x-auto max-h-[400px] overflow-y-auto">
+      <table className="w-full text-sm">
+        <thead className="sticky top-0 bg-slate-900">
+          <tr className="text-xs text-slate-500 border-b border-slate-700">
+            <th className="px-3 py-2 text-left">Symbol</th>
+            <th className="px-3 py-2 text-left">Dir</th>
+            <th className="px-3 py-2 text-right">Qty</th>
+            <th className="px-3 py-2 text-right">Entry</th>
+            <th className="px-3 py-2 text-right">Exit</th>
+            <th className="px-3 py-2 text-right">P&L</th>
+            <th className="px-3 py-2 text-left">Opened</th>
+          </tr>
+        </thead>
+        <tbody>
+          {trades.map(t => (
+            <tr key={t.id} className="border-b border-slate-800 hover:bg-slate-800/40">
+              <td className="px-3 py-2 font-semibold">{t.symbol}</td>
+              <td className="px-3 py-2"><Badge label={t.direction} cls={dirBg(t.direction)} /></td>
+              <td className="px-3 py-2 text-right">{t.qty}</td>
+              <td className="px-3 py-2 text-right">{fmt.currency(t.entry_price)}</td>
+              <td className="px-3 py-2 text-right">{t.exit_price ? fmt.currency(t.exit_price) : <span className="text-emerald-500 text-xs">OPEN</span>}</td>
+              <td className={`px-3 py-2 text-right font-semibold ${pnlColor(t.pnl)}`}>{t.pnl != null ? fmt.currency(t.pnl) : '—'}</td>
+              <td className="px-3 py-2 text-xs text-slate-500">{fmt.date(t.opened_at)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function SentimentPanel({ sentiment }) {
+  if (!sentiment || !Object.keys(sentiment).length) {
+    return <div className="text-slate-500 text-sm text-center py-8">No sentiment data yet</div>;
+  }
+  return (
+    <div className="space-y-3">
+      {Object.entries(sentiment).map(([symbol, data]) => (
+        <div key={symbol} className="card p-4">
+          <div className="flex items-center justify-between mb-3">
+            <span className="font-semibold">{symbol}</span>
+            <div className="flex gap-2">
+              <Badge label={`news: ${data.news_sentiment || 'n/a'}`} cls={`${sentColor(data.news_sentiment)} bg-slate-800`} />
+              <Badge label={`social: ${data.social_sentiment || 'n/a'}`} cls={`${sentColor(data.social_sentiment)} bg-slate-800`} />
+            </div>
+          </div>
+          {data.top_headlines?.length > 0 && (
+            <ul className="space-y-1">
+              {data.top_headlines.slice(0, 3).map((h, i) => (
+                <li key={i} className="text-xs text-slate-400 flex gap-2">
+                  <span className={`shrink-0 ${sentColor(h.sentiment)}`}>[{h.impact?.toUpperCase() || '?'}]</span>
+                  <span className="truncate">{h.title}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function SignalsPanel({ signals }) {
+  if (!signals || !Object.keys(signals).length) {
+    return <div className="text-slate-500 text-sm text-center py-8">No signal data yet — waiting for first analysis cycle</div>;
+  }
+
+  return (
+    <div className="space-y-4">
+      {Object.entries(signals).map(([symbol, summary]) => (
+        <div key={symbol} className="card overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-700 flex items-center justify-between">
+            <span className="font-semibold">{symbol}</span>
+            <div className="flex items-center gap-3">
+              <Badge label={summary.consensus || 'MIXED'} cls={dirBg(summary.consensus)} />
+              {summary.high_confluence && (
+                <span className="text-xs text-yellow-400">⚡ high confluence</span>
+              )}
+            </div>
+          </div>
+          <div className="grid grid-cols-3 divide-x divide-slate-700">
+            {Object.entries(summary.timeframes || {}).map(([tf, data]) => (
+              <div key={tf} className="p-3">
+                <div className="text-xs text-slate-500 mb-2 font-medium">{tf}</div>
+                {data.error ? (
+                  <div className="text-xs text-slate-600">insufficient data</div>
+                ) : (
+                  <>
+                    <div className={`text-sm font-bold mb-1 ${sigColor(data.overall)}`}>{data.overall}</div>
+                    <div className="text-xs text-slate-500 space-y-0.5">
+                      <div className="text-emerald-500">▲ {data.buy_count} buy</div>
+                      <div className="text-red-500">▼ {data.sell_count} sell</div>
+                      <div className="text-slate-500">● {data.neutral_count} neutral</div>
+                    </div>
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ─── Main App ─────────────────────────────────────────────────────────────────
+
+function App() {
+  const [connected, setConnected] = useState(false);
+  const [lastUpdate, setLastUpdate] = useState(null);
+  const [portfolio, setPortfolio] = useState(null);
+  const [trades, setTrades] = useState([]);
+  const [decisions, setDecisions] = useState([]);
+  const [sentiment, setSentiment] = useState({});
+  const [signals, setSignals] = useState({});
+  const [stats, setStats] = useState(null);
+  const [activeTab, setActiveTab] = useState('overview');
+  const wsRef = useRef(null);
+  const reconnectRef = useRef(null);
+
+  const applySnapshot = useCallback((data) => {
+    if (data.portfolio)  setPortfolio(data.portfolio);
+    if (data.trades)     setTrades(data.trades);
+    if (data.decisions)  setDecisions(data.decisions);
+    if (data.sentiment)  setSentiment(data.sentiment);
+    if (data.signals)    setSignals(data.signals);
+    if (data.stats)      setStats(data.stats);
+    setLastUpdate(new Date());
+  }, []);
+
+  const connect = useCallback(() => {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(`${proto}://${location.host}/ws`);
+    wsRef.current = ws;
+
+    ws.onopen = () => {
+      setConnected(true);
+      if (reconnectRef.current) { clearTimeout(reconnectRef.current); reconnectRef.current = null; }
+    };
+    ws.onmessage = (e) => {
+      try { const d = JSON.parse(e.data); if (d.type === 'snapshot') applySnapshot(d); }
+      catch {}
+    };
+    ws.onclose = () => {
+      setConnected(false);
+      reconnectRef.current = setTimeout(connect, 5000);
+    };
+    ws.onerror = () => ws.close();
+  }, [applySnapshot]);
+
+  useEffect(() => {
+    connect();
+    return () => { wsRef.current?.close(); if (reconnectRef.current) clearTimeout(reconnectRef.current); };
+  }, [connect]);
+
+  const tabs = [
+    { id: 'overview',   label: 'Overview' },
+    { id: 'decisions',  label: `Decisions ${decisions.length ? `(${decisions.length})` : ''}` },
+    { id: 'trades',     label: `Trades ${trades.length ? `(${trades.length})` : ''}` },
+    { id: 'sentiment',  label: 'Sentiment' },
+    { id: 'signals',    label: 'TA Signals' },
+  ];
+
+  return (
+    <div className="min-h-screen p-4 md:p-6">
+      {/* Header */}
+      <div className="flex items-center justify-between mb-6">
+        <div>
+          <h1 className="text-xl font-bold text-white">AI Trade Beta</h1>
+          <p className="text-xs text-slate-500">Paper Trading Dashboard</p>
+        </div>
+        <div className="flex items-center gap-3">
+          {lastUpdate && (
+            <span className="text-xs text-slate-600">
+              Updated {lastUpdate.toLocaleTimeString()}
+            </span>
+          )}
+          <div className="flex items-center gap-1.5 text-xs">
+            <span className={`w-2 h-2 rounded-full pulse-dot ${connected ? 'bg-emerald-500' : 'bg-red-500'}`} />
+            <span className={connected ? 'text-emerald-400' : 'text-red-400'}>
+              {connected ? 'Live' : 'Reconnecting…'}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Stats row */}
+      <div className="mb-6"><StatsRow stats={stats} /></div>
+
+      {/* Tabs */}
+      <div className="flex gap-1 mb-4 border-b border-slate-700">
+        {tabs.map(t => (
+          <button
+            key={t.id}
+            onClick={() => setActiveTab(t.id)}
+            className={`px-4 py-2 text-sm font-medium rounded-t transition-colors ${
+              activeTab === t.id
+                ? 'text-white border-b-2 border-indigo-500 -mb-px'
+                : 'text-slate-500 hover:text-slate-300'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Tab content */}
+      <div className="fade-in">
+        {activeTab === 'overview' && (
+          <div className="space-y-6">
+            <PortfolioPanel data={portfolio} />
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="card p-4">
+                <h2 className="text-sm font-semibold text-slate-300 mb-3">Recent Decisions</h2>
+                <DecisionsPanel decisions={decisions.slice(0, 8)} />
+              </div>
+              <div className="card p-4">
+                <h2 className="text-sm font-semibold text-slate-300 mb-3">TA Signals</h2>
+                <SignalsPanel signals={signals} />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'decisions' && (
+          <div className="card p-4">
+            <h2 className="text-sm font-semibold text-slate-300 mb-3">
+              AI Decision Feed <span className="text-slate-500 font-normal">— all decisions including HOLDs</span>
+            </h2>
+            <DecisionsPanel decisions={decisions} />
+          </div>
+        )}
+
+        {activeTab === 'trades' && (
+          <div className="space-y-4">
+            <PortfolioPanel data={portfolio} />
+            <div className="card p-4">
+              <h2 className="text-sm font-semibold text-slate-300 mb-3">Trade History</h2>
+              <TradesPanel trades={trades} />
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'sentiment' && (
+          <div className="card p-4">
+            <h2 className="text-sm font-semibold text-slate-300 mb-3">Sentiment Analysis</h2>
+            <SentimentPanel sentiment={sentiment} />
+          </div>
+        )}
+
+        {activeTab === 'signals' && (
+          <div className="card p-4">
+            <h2 className="text-sm font-semibold text-slate-300 mb-3">Technical Analysis Signals</h2>
+            <SignalsPanel signals={signals} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>

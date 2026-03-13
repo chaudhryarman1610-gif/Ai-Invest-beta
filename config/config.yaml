@@ -1,0 +1,45 @@
+# AI Trade Beta — Configuration
+
+trading:
+  assets:
+    - GLD       # Gold ETF
+    - SPY       # S&P500 ETF
+    - BTC/USD   # Bitcoin
+    - ETH/USD   # Ethereum
+  mode: paper  # paper | live
+  timeframes:
+    - "5Min"
+    - "1Hour"
+    - "1Day"
+
+risk:
+  max_daily_loss_pct: 5.0       # Halt trading if portfolio drops 5% intraday
+  stop_loss_pct: 2.0            # Auto stop-loss 2% below entry
+  max_open_positions: 4         # One per asset (2 equities + 2 crypto)
+  position_sizing:
+    low_confidence:             # TEMP: lowered for testing (change back to 60)
+      min_confidence: 30
+      max_confidence: 79
+      portfolio_pct: 10
+    high_confidence:            # 80%+ confidence
+      min_confidence: 80
+      max_confidence: 100
+      portfolio_pct: 25         # Uses midpoint of 20-30%
+
+ai:
+  confidence_threshold: 30              # TEMP: lowered for testing (change back to 70 after)
+  crypto_confidence_threshold: 20       # TEMP: lower threshold for crypto testing
+  model: "claude-haiku-4-5-20251001"
+
+data:
+  alpaca_fetch_interval_seconds: 180    # 3 minutes  — Alpaca news only
+  candle_cycle_interval_seconds: 300    # 5 minutes  — TA + stop-loss patrol
+  trade_cycle_interval_seconds: 900     # 15 minutes — AI decision + execution
+  global_news_fetch_interval_seconds: 1800  # 30 minutes — full NewsAPI + GDELT fetch
+  social_fetch_interval_seconds: 900    # 15 minutes
+  historical_candles: 200               # Number of historical candles to load on startup
+
+dashboard:
+  host: "0.0.0.0"
+  port: 8000
+  refresh_interval_seconds: 30
