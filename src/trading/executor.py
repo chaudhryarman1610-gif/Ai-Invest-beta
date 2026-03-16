@@ -9,12 +9,8 @@ from typing import Optional
 from loguru import logger
 
 from alpaca.trading.client import TradingClient
-from alpaca.trading.requests import (
-    MarketOrderRequest,
-    LimitOrderRequest,
-    StopLossRequest,
-)
-from alpaca.trading.enums import OrderSide, TimeInForce, OrderClass
+from alpaca.trading.requests import MarketOrderRequest
+from alpaca.trading.enums import OrderSide, TimeInForce
 
 
 class TradeExecutor:
@@ -63,24 +59,13 @@ class TradeExecutor:
         tif = TimeInForce.GTC if self._is_crypto(symbol) else TimeInForce.DAY
 
         try:
-            if stop_price:
-                # Bracket order: entry (market) + stop-loss leg
-                request = MarketOrderRequest(
-                    symbol=symbol,
-                    qty=qty,
-                    side=side,
-                    time_in_force=tif,
-                    order_class=OrderClass.BRACKET,
-                    stop_loss=StopLossRequest(stop_price=stop_price),
-                )
-            else:
-                # Plain market order (fallback)
-                request = MarketOrderRequest(
-                    symbol=symbol,
-                    qty=qty,
-                    side=side,
-                    time_in_force=tif,
-                )
+            # Plain market order — stop-loss is enforced by the candle-cycle patrol
+            request = MarketOrderRequest(
+                symbol=symbol,
+                qty=qty,
+                side=side,
+                time_in_force=tif,
+            )
 
             order = self.client.submit_order(request)
 
